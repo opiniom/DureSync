@@ -426,6 +426,8 @@ powershell -ExecutionPolicy Bypass -File c:\backend\scripts\test_java.ps1
 - 토큰: 기관용 토큰에는 `typ=inst` 가 있어서 비즈니스 API 는 받아들이지 않는다(반대도 마찬가지). 로그인 유효기간은 `INST_TOKEN_DAYS`(기본 7일)
 - ★ 선생님 구글 로그인을 쓰려면 구글 클라우드 콘솔 → 사용자 인증 정보 → 같은 OAuth 클라이언트의 **승인된 리디렉션 URI** 에 `https://duresync.cloud/api/inst/auth/google/callback` 을 **추가**해야 한다 (기존 비즈니스 주소는 그대로 둔다)
 - 임시(로컬) 서버에서 `DEV_AUTO_LOGIN_EMAIL` 이 켜져 있으면 선생님 로그인은 구글 없이 바로 된다
+- **최초 관리자**: `.env` 의 `INST_ADMIN_EMAILS`(쉼표로 여러 명, 비우면 비즈니스 최고관리자 `ADMIN_EMAILS` 와 같은 이메일)로 정한다. 그 이메일로 선생님 로그인을 하면 자동 승인되고 '선생님 · 기관 관리' 메뉴가 보인다
+- **선생님 승인**: 기본은 새 선생님이 `승인 대기`로 시작해서, 관리자가 승인하기 전에는 기관을 만들거나 학생을 등록할 수 없다 (`INST_REQUIRE_APPROVAL=false` 로 끄면 바로 쓴다). 관리자는 거절·사용 중지도 할 수 있다
 
 ## 운영 안내 (서버)
 

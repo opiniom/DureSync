@@ -55,3 +55,13 @@ async def init_inst_db():
     import inst_models  # noqa: F401  (모델을 등록한다)
     async with inst_engine.begin() as conn:
         await conn.run_sync(InstBase.metadata.create_all)
+        if inst_engine.dialect.name == "sqlite":
+            await conn.run_sync(_add_missing_columns)
+
+
+def _add_missing_columns(sync_conn):
+    """이미 만들어진 기관용 DB 에 나중에 추가된 컬럼을 보충한다 (create_all 은 기존 테이블을 바꾸지 않는다)"""
+    from sqlalchemy import text
+    cols = {r[1] for r in sync_conn.execute(text("PRAGMA table_info(inst_users)"))}
+    if cols and "status" not in cols:          # 이미 있던 계정은 모두 승인된 것으로 둔다
+        sync_conn.execute(text("ALTER TABLE inst_users ADD COLUMN status VARCHAR(10) NOT NULL DEFAULT 'approved'"))

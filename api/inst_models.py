@@ -27,5 +27,6 @@ class InstUser(InstBase):
     hashed_password = Column(String(255), nullable=True)
     must_change_password = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    status = Column(String(10), default="approved", nullable=False)       # 선생님 승인: 'pending'(승인 대기) | 'approved' | 'rejected'. 학생은 항상 approved
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_login_at = Column(DateTime, nullable=True)

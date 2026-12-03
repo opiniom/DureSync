@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     INST_DATABASE_URL: str = ""
     # 기관용 로그인 유효기간(일) — 비즈니스(30일)보다 짧게: 학교 공용 PC 에서 쓰는 경우가 많다
     INST_TOKEN_DAYS: int = 7
+    # 기관용 최초 관리자(쉼표로 여러 명): 선생님 승인·기관 현황을 보는 사람. 비워 두면 비즈니스 최고관리자(ADMIN_EMAILS)와 같은 이메일을 쓴다
+    INST_ADMIN_EMAILS: str = ""
+    # true 이면 새 선생님은 관리자가 승인하기 전까지 기관을 만들거나 학생을 등록할 수 없다 (관리자 이메일은 자동 승인)
+    INST_REQUIRE_APPROVAL: bool = True
 
     # 외부 공유 모드: ./share.sh 로 켜면 true. 코드 실행(내 컴퓨터에서 직접 실행됨)·API 문서·개발용 로그인을 모두 끈다
     PUBLIC_MODE: bool = False

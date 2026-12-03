@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import settings
 from inst_db import get_inst_db
 from inst_models import InstOrg, InstUser
-from services.inst_auth import (check_pw, check_state_token, create_inst_token, create_state_token, get_inst_user, hash_pw, new_org_code, new_password, require_teacher)
+from services.inst_auth import (check_pw, check_state_token, create_inst_token, create_state_token, get_inst_user, hash_pw, is_inst_admin, new_org_code, new_password, new_teacher_status, require_inst_admin, require_teacher)
 from services.rate_limit import limiter
 
 logger = logging.getLogger("inst")
@@ -59,8 +59,9 @@ async def _org_of(db: AsyncSession, user: InstUser) -> Optional[InstOrg]:
 
 async def _user_json(db: AsyncSession, user: InstUser) -> dict:
     org = await _org_of(db, user)
+    adm = is_inst_admin(user)
     return {"id": user.id, "role": user.role, "name": user.name, "email": user.email if user.role == "teacher" else None, "login_id": user.login_id,
-            "must_change_password": bool(user.must_change_password),
+            "must_change_password": bool(user.must_change_password), "is_admin": adm, "status": "approved" if adm else (user.status or "approved"),
             "org": ({"id": org.id, "name": org.name, "code": org.code if user.role == "teacher" else None} if org else None)}
 
 
@@ -155,10 +156,12 @@ async def _google_work(code: str, db: AsyncSession):
             return _back("inst_error=no_email")
         user = (await db.execute(select(InstUser).where(InstUser.email == email))).scalar_one_or_none()
         if not user:
-            user = InstUser(role="teacher", name=info.get("name") or email.split("@")[0], email=email, google_sub=info.get("sub"))
+            user = InstUser(role="teacher", name=info.get("name") or email.split("@")[0], email=email, google_sub=info.get("sub"), status=new_teacher_status(email))
             db.add(user); await db.commit(); await db.refresh(user)
         elif not user.is_active:
             return _back("inst_error=inactive")
+        elif is_inst_admin(user) and user.status != "approved":
+            user.status = "approved"                       # 최초 관리자는 항상 승인된 상태
         user.last_login_at = datetime.utcnow(); await db.commit()
         return _back("itoken=" + create_inst_token(user))
     except Exception:
@@ -174,7 +177,7 @@ async def dev_auto(request: Request, db: AsyncSession = Depends(get_inst_db)):
     email = settings.DEV_AUTO_LOGIN_EMAIL
     user = (await db.execute(select(InstUser).where(InstUser.email == email))).scalar_one_or_none()
     if not user:
-        user = InstUser(role="teacher", name=email.split("@")[0], email=email); db.add(user); await db.commit(); await db.refresh(user)
+        user = InstUser(role="teacher", name=email.split("@")[0], email=email, status=new_teacher_status(email)); db.add(user); await db.commit(); await db.refresh(user)
     return await _issue(db, user)
 
 
@@ -250,3 +253,35 @@ async def delete_student(sid: int, db: AsyncSession = Depends(get_inst_db), user
     u = await _my_student(db, user, sid)
     await db.delete(u); await db.commit()
     return {"ok": True}
+
+
+# ---------------- 기관용 최초 관리자: 선생님 승인 · 기관 현황 ----------------
+class TeacherStatus(BaseModel):
+    status: str = Field(..., pattern="^(approved|rejected|pending)$")
+
+
+@router.get("/admin/teachers")
+async def admin_teachers(db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+    """선생님 목록 (승인 대기가 먼저): 이름 · 이메일 · 기관 · 학생 수 · 상태"""
+    teachers = (await db.execute(select(InstUser).where(InstUser.role == "teacher"))).scalars().all()
+    orgs = {o.id: o for o in (await db.execute(select(InstOrg))).scalars().all()}
+    counts = dict((await db.execute(select(InstUser.org_id, func.count(InstUser.id)).where(InstUser.role == "student").group_by(InstUser.org_id))).all())
+    order = {"pending": 0, "approved": 1, "rejected": 2}
+    rows = [{"id": t.id, "name": t.name, "email": t.email, "is_admin": is_inst_admin(t), "status": "approved" if is_inst_admin(t) else (t.status or "approved"),
+             "org": ({"name": orgs[t.org_id].name, "code": orgs[t.org_id].code} if t.org_id in orgs else None), "students": counts.get(t.org_id, 0) if t.org_id else 0,
+             "created_at": t.created_at.isoformat() + "Z", "last_login_at": (t.last_login_at.isoformat() + "Z") if t.last_login_at else None} for t in teachers]
+    rows.sort(key=lambda r: (order.get(r["status"], 3), r["created_at"]))
+    return {"teachers": rows}
+
+
+@router.post("/admin/teachers/{tid}/status")
+async def admin_set_teacher_status(tid: int, body: TeacherStatus, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+    t = (await db.execute(select(InstUser).where(InstUser.id == tid, InstUser.role == "teacher"))).scalar_one_or_none()
+    if not t:
+        raise HTTPException(404, "선생님을 찾을 수 없어요.")
+    if is_inst_admin(t):
+        raise HTTPException(400, "관리자 계정은 바꿀 수 없어요.")
+    t.status = body.status
+    await db.commit()
+    logger.info("inst admin %s set teacher %s -> %s", admin.id, t.id, body.status)
+    return {"id": t.id, "status": t.status}

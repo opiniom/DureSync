@@ -24,6 +24,20 @@ CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"            # 헷갈리는 글자
 PW_CHARS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
+def inst_admin_emails() -> set:
+    raw = settings.INST_ADMIN_EMAILS or settings.ADMIN_EMAILS or ""
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def is_inst_admin(user) -> bool:
+    """기관용 최초 관리자: 서버 설정(INST_ADMIN_EMAILS, 비우면 ADMIN_EMAILS)에 있는 이메일의 선생님 계정. 화면에서는 바꿀 수 없다"""
+    return bool(user and user.role == "teacher" and user.is_active and (user.email or "").lower() in inst_admin_emails())
+
+
+def new_teacher_status(email: str) -> str:
+    return "approved" if (not settings.INST_REQUIRE_APPROVAL or (email or "").lower() in inst_admin_emails()) else "pending"
+
+
 def new_org_code() -> str:
     return "".join(secrets.choice(CODE_CHARS) for _ in range(6))
 
@@ -93,4 +107,15 @@ async def get_inst_user(credentials: Optional[HTTPAuthorizationCredentials] = De
 async def require_teacher(user: InstUser = Depends(get_inst_user)) -> InstUser:
     if user.role != "teacher":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "선생님만 할 수 있어요.")
+    if not is_inst_admin(user):
+        if user.status == "pending":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "관리자 승인을 기다리는 중이에요. 승인되면 쓸 수 있어요.")
+        if user.status == "rejected":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "사용할 수 없는 계정이에요. 관리자에게 문의해 주세요.")
+    return user
+
+
+async def require_inst_admin(user: InstUser = Depends(get_inst_user)) -> InstUser:
+    if not is_inst_admin(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "기관용 관리자만 할 수 있어요.")
     return user
