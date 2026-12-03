@@ -3,6 +3,9 @@
 
   Docker 로 배포한 경우:  docker compose -f docker-compose.prod.yml exec app python /app/scripts/reset_admin_code.py
   로컬:                    .venv/bin/python scripts/reset_admin_code.py
+
+  기관용 관리자 코드를 잊었을 때는 뒤에 --inst 를 붙인다 (비즈니스 코드는 그대로):
+    docker compose -f docker-compose.prod.yml exec app python /app/scripts/reset_admin_code.py --inst
 """
 import asyncio, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
@@ -13,7 +16,21 @@ from database import async_session_maker, init_db       # noqa: E402
 from services import admin_gate                         # noqa: E402
 
 
+async def main_inst():
+    from inst_db import inst_session_maker, init_inst_db
+    from services import inst_gate
+    await init_inst_db()
+    async with inst_session_maker() as db:
+        await inst_gate.clear_code(db)
+        await db.commit()
+    print("기관용 관리자 코드를 지웠어요. 기관용 최초 관리자가 /institution/app 의 '관리' 에서 새 코드를 설정하세요.")
+
+
 async def main():
+    if sys.argv[1:] == ["--inst"]:
+        return await main_inst()
+    if sys.argv[1:]:
+        sys.exit("알 수 없는 옵션이에요. (기관용 코드는 --inst)")
     await init_db()
     async with async_session_maker() as db:
         await admin_gate.clear_code(db)

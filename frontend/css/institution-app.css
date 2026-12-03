@@ -109,3 +109,16 @@ html[data-route="instlogin"] .view[data-view="instlogin"], html[data-route="inst
 @media (max-width: 760px){ .ia-code{width:100%;} .ia-stu .ia-tr{grid-template-columns:1fr 1fr !important;} .ia-stu .ia-th span:nth-child(n+3){display:none;} .ia-stu .ia-tr span:nth-child(n+3){grid-column:1 / -1;} .ia-card{padding:20px;} }
 
 .ia-add > label{display:block; line-height:1.6;}
+
+/* 관리자 코드: 입력 카드(.sa-gate-card · .sa-code 는 sysadmin.css 의 것을 같이 쓴다) · 코드 바꾸기 */
+.ia-gate{display:flex; justify-content:center;}
+.ia-gate .sa-gate-card{box-shadow:none;}
+.ia-codeset{display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--border); border-radius:var(--radius-m); background:var(--surface);}
+.ia-codeset-h{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13.5px;}
+.ia-codeset .ia-btn{height:36px; padding:0 14px; font-size:12.5px;} .ia-codeset .btn.ghost{border:1px solid var(--border);}
+.ia-codeset-row{display:flex; flex-wrap:wrap; gap:8px;}
+.ia-codeset-row input{flex:1 1 130px; min-width:0; box-sizing:border-box; padding:8px 12px; border:1px solid var(--border-strong); border-radius:var(--radius-m); background:var(--bg-elevated); color:var(--text); font:inherit; font-size:16px;}
+.ia-codeset-row input:focus{outline:2px solid var(--accent); outline-offset:1px;}
+@media (max-width: 760px){ .ia-gate .sa-gate-card{padding:22px 6px;} .ia-codeset-row input{flex-basis:100%;} .ia-codeset-row .btn{width:100%;} }
+#iaAdmin{display:flex; flex-direction:column; gap:14px;}
+.ia-codeset-row .btn{justify-content:center;}

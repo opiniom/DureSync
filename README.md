@@ -428,6 +428,7 @@ powershell -ExecutionPolicy Bypass -File c:\backend\scripts\test_java.ps1
 - 임시(로컬) 서버에서 `DEV_AUTO_LOGIN_EMAIL` 이 켜져 있으면 선생님 로그인은 구글 없이 바로 된다
 - **최초 관리자**: `.env` 의 `INST_ADMIN_EMAILS`(쉼표로 여러 명, 비우면 비즈니스 최고관리자 `ADMIN_EMAILS` 와 같은 이메일)로 정한다. 그 이메일로 선생님 로그인을 하면 자동 승인되고 '선생님 · 기관 관리' 메뉴가 보인다
 - **선생님 승인**: 기본은 새 선생님이 `승인 대기`로 시작해서, 관리자가 승인하기 전에는 기관을 만들거나 학생을 등록할 수 없다 (`INST_REQUIRE_APPROVAL=false` 로 끄면 바로 쓴다). 관리자는 거절·사용 중지도 할 수 있다
+- **기관용 관리자 코드**: 관리 화면은 구글 로그인에 더해 6자리 코드를 입력해야 열려요(처음 들어갈 때 직접 정함, 5번 틀리면 잠금, 비즈니스 코드와 별개). 잊었으면 서버에서 `docker compose -f docker-compose.prod.yml exec app python /app/scripts/reset_admin_code.py --inst`
 
 ## 운영 안내 (서버)
 

@@ -18,22 +18,25 @@ var INST_ERRORS = { cancelled: '로그인을 취소했어요.', google_keys_miss
 if(INST_ERR) setTimeout(function(){ if(typeof pushToast === 'function') pushToast('⚠️', '기관용 로그인을 못 했어요', INST_ERRORS[INST_ERR] || '잠시 뒤에 다시 시도해 주세요. (' + INST_ERR + ')'); }, 700);
 
 var IA = { tab: 'teams' };
+var IA_GATE = '';          // 관리자 코드 확인 토큰: 메모리에만 둔다 (새로고침하면 코드를 다시 묻는다)
 function instRole(){ return instUser && instUser.role === 'student' ? 'student' : 'teacher'; }
 
 /* ---------- 서버 호출 · 로그인 정보 ---------- */
 async function instFetch(path, opts){
   opts = opts || {};
   var h = { 'Content-Type': 'application/json' }; if(instToken) h.Authorization = 'Bearer ' + instToken;
+  if(IA_GATE && path.indexOf('/admin') === 0) h['X-Inst-Admin-Token'] = IA_GATE;
   var r = await fetch(API_BASE + '/api/inst' + path, Object.assign({}, opts, { headers: Object.assign(h, opts.headers || {}) }));
   var j = null; try { j = await r.json(); } catch(e){}
   if(r.status === 401 && instToken){ instClear(); goView('instlogin'); }          // 로그인이 만료됐다
   if(!r.ok){
     var msg = (j && typeof j.detail === 'string') ? j.detail : (r.status === 422 ? '입력한 내용을 확인해 주세요.' : r.status === 429 ? '너무 자주 했어요. 잠시 뒤에 다시 해 주세요.' : '요청에 실패했어요 (' + r.status + ')');
+    if(r.status === 403 && /^관리자 코드/.test(msg) && path.indexOf('/admin/gate') !== 0){ IA_GATE = ''; instaLoadAdmin(); }          // 확인 시간이 지났거나 코드가 바뀜 → 다시 코드 입력
     var err = new Error(msg); err.status = r.status; throw err;
   }
   return j;
 }
-function instClear(){ instToken = null; instUser = null; try { localStorage.removeItem(INST_TK); } catch(e){} }
+function instClear(){ instToken = null; instUser = null; IA_GATE = ''; try { localStorage.removeItem(INST_TK); } catch(e){} }
 function instSetSession(d){
   instToken = d.access_token; instUser = d.user;
   try { localStorage.setItem(INST_TK, instToken); } catch(e){}
@@ -210,10 +213,64 @@ async function instaRecheck(btn){
   btn.disabled = true;
   try { instUser = await instFetch('/me'); instaBuild(); if(instUser.status === 'pending') pushToast('ℹ️', '아직 승인 대기 중이에요', '승인되면 이 화면에서 다시 확인할 수 있어요.'); } catch(e){ btn.disabled = false; }
 }
+/* ---------- 관리자 코드(6자리): 관리 화면은 로그인 + 코드. 입력칸은 비즈니스 관리자 화면(sysadmin.js)의 것을 같이 쓴다 ---------- */
+function instaGate(box, st){
+  var card = saH('div', { class:'sa-gate-card' }), err = saH('div', { class:'sa-gate-err', role:'alert' });
+  box.innerHTML = ''; box.appendChild(saH('div', { class:'ia-gate' }, [card]));
+  card.appendChild(saH('div', { class:'sa-gate-ic', html:saSvg('<path d="M12 3 4.5 6v5.5c0 4.4 3.1 8.2 7.5 9.5 4.4-1.3 7.5-5.1 7.5-9.5V6Z"/><path d="M9.5 11.5V10a2.5 2.5 0 0 1 5 0v1.5M9 11.5h6v4H9Z"/>', 30) }));
+  var done = function(r){ IA_GATE = r.token; instaLoadAdmin(); };
+  var send = function(path, code){ return instFetch(path, { method:'POST', body:JSON.stringify({ code:code }) }); };
+  if(!st.code_set){
+    var step = 1, first = '', sub = saH('div', { class:'sa-gate-step', text:'새 코드 입력' });
+    card.appendChild(saH('h3', { text:'관리자 코드를 정해 주세요' }));
+    card.appendChild(saH('p', { class:'sa-gate-msg', text:'처음 한 번만 정하면 돼요. 숫자 6자리 — 이 코드를 입력해야 관리 화면이 열려요. (같은 숫자 반복·연속 숫자는 쓸 수 없어요)' }));
+    card.appendChild(sub);
+    var bx = saCodeBox(function(v){
+      if(step === 1){ first = v; step = 2; err.textContent = ''; sub.textContent = '한 번 더 입력해 확인'; bx.clear(); bx.focus(); return; }
+      var again = function(msg){ err.textContent = msg; step = 1; first = ''; sub.textContent = '새 코드 입력'; bx.disable(false); bx.shake(); bx.clear(); bx.focus(); };
+      if(v !== first){ again('두 번 입력한 코드가 달라요. 처음부터 다시 입력해 주세요.'); return; }
+      bx.disable(true);
+      send('/admin/gate/setup', v).then(function(r){ pushToast('🛡️', '관리자 코드를 설정했어요', '잊지 않게 안전한 곳에 적어 두세요.'); done(r); }).catch(function(e){ again(e.message); });
+    });
+    card.appendChild(bx.el); card.appendChild(err); bx.focus(); return;
+  }
+  card.appendChild(saH('h3', { text:'관리자 확인' }));
+  card.appendChild(saH('p', { class:'sa-gate-msg', text:'관리자 코드 6자리를 입력해 주세요.' }));
+  var bx2 = saCodeBox(function(v){
+    bx2.disable(true); err.textContent = '';
+    send('/admin/gate/verify', v).then(done).catch(function(e){
+      err.textContent = e.message || '확인하지 못했어요.'; bx2.shake(); bx2.clear();
+      if(e.status === 429) saCountdown(err, bx2, e.message); else { bx2.disable(false); bx2.focus(); }
+    });
+  });
+  card.appendChild(bx2.el); card.appendChild(err);
+  if(st.locked_seconds > 0){ bx2.disable(true); saCountdown(err, bx2, null, st.locked_seconds); } else bx2.focus();
+}
+function instaCodePanel(){
+  var mk = function(ph){ var i = saH('input', { type:'password', inputmode:'numeric', maxlength:'6', placeholder:ph, 'aria-label':ph, autocomplete:'off' }); i.oninput = function(){ i.value = i.value.replace(/\D/g, '').slice(0, 6); }; return i; };
+  var cur = mk('현재 코드 6자리'), nw = mk('새 코드 6자리'), nw2 = mk('새 코드 한 번 더');
+  var go = saH('button', { class:'btn primary ia-btn', type:'submit', text:'코드 변경' });
+  var form = saH('form', { class:'ia-codeset-row' }, [cur, nw, nw2, go]);
+  form.onsubmit = function(ev){
+    ev.preventDefault();
+    if(cur.value.length !== 6 || nw.value.length !== 6){ pushToast('⚠️', '6자리 숫자를 입력해 주세요', ''); return; }
+    if(nw.value !== nw2.value){ pushToast('⚠️', '새 코드가 서로 달라요', '두 칸에 같은 코드를 입력해 주세요.'); return; }
+    go.disabled = true;
+    instFetch('/admin/gate/change', { method:'POST', body:JSON.stringify({ current:cur.value, new:nw.value }) })
+      .then(function(r){ IA_GATE = r.token; cur.value = nw.value = nw2.value = ''; pushToast('🛡️', '관리자 코드를 바꿨어요', '다른 접속은 모두 해제됐어요.'); })
+      .catch(function(e){ pushToast('⚠️', '바꾸지 못했어요', e.message); }).then(function(){ go.disabled = false; });
+  };
+  var lock = saH('button', { class:'btn ghost ia-btn', type:'button', text:'🔒 관리 화면 잠그기', onclick:function(){ IA_GATE = ''; instaLoadAdmin(); } });
+  return saH('div', { class:'ia-codeset' }, [saH('div', { class:'ia-codeset-h' }, [saH('b', { text:'관리자 코드' }), lock]), saH('p', { class:'ia-hint', text:'관리 화면을 열 때 입력하는 6자리 코드예요. 잊어버렸다면 서버에서 코드를 지우고 다시 정할 수 있어요.' }), form]);
+}
 var IA_ADM = [];
 async function instaLoadAdmin(){
   var box = document.getElementById('iaAdmin'); if(!box) return;
-  try { IA_ADM = (await instFetch('/admin/teachers')).teachers; } catch(e){ box.innerHTML = '<p class="ia-hint">' + instaEsc(e.message) + '</p>'; return; }
+  try {
+    var st = await instFetch('/admin/gate/status');
+    if(!st.verified){ IA_GATE = ''; if(document.body.contains(box)) instaGate(box, st); return; }
+    IA_ADM = (await instFetch('/admin/teachers')).teachers;
+  } catch(e){ box.innerHTML = '<p class="ia-hint">' + instaEsc(e.message) + '</p>'; return; }
   var pend = IA_ADM.filter(function(t){ return t.status === 'pending'; }).length;
   var label = { pending: '승인 대기', approved: '승인됨', rejected: '거절됨' };
   box.innerHTML = '<p class="ia-hint">' + (pend ? '<b>승인 대기 ' + pend + '명</b>이 있어요.' : '승인 대기 중인 선생님이 없어요.') + ' 선생님 ' + IA_ADM.length + '명</p>' +
@@ -222,6 +279,7 @@ async function instaLoadAdmin(){
       var ac = t.is_admin ? '<em class="ia-st">관리자</em>' : (t.status !== 'approved' ? '<button type="button" class="btn ghost ia-btn" onclick="instaSetStatus(' + t.id + ',\'approved\')">승인</button>' : '') + (t.status !== 'rejected' ? '<button type="button" class="btn ghost ia-btn" onclick="instaSetStatus(' + t.id + ',\'rejected\')">' + (t.status === 'approved' ? '사용 중지' : '거절') + '</button>' : '');
       return '<div class="ia-tr"><span>' + instaEsc(t.name) + '</span><span>' + instaEsc(t.email || '') + '</span><span>' + (t.org ? instaEsc(t.org.name) + ' (' + instaEsc(t.org.code) + ')' : '—') + '</span><span>' + t.students + '</span><span><em class="ia-st ' + (t.status === 'approved' ? '' : 'w') + '">' + label[t.status] + '</em></span><span class="ia-ac">' + ac + '</span></div>';
     }).join('') + '</div>';
+  box.appendChild(instaCodePanel());
 }
 async function instaSetStatus(id, st){
   var t = IA_ADM.filter(function(x){ return x.id === id; })[0]; if(!t) return;

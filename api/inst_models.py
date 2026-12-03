@@ -30,3 +30,12 @@ class InstUser(InstBase):
     status = Column(String(10), default="approved", nullable=False)       # 선생님 승인: 'pending'(승인 대기) | 'approved' | 'rejected'. 학생은 항상 approved
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_login_at = Column(DateTime, nullable=True)
+
+
+class InstSetting(InstBase):
+    """기관용 설정 값 (지금은 관리자 코드의 해시와 버전)"""
+    __tablename__ = "inst_settings"
+    key = Column(String(50), primary_key=True)
+    value = Column(String(255), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_by = Column(Integer, nullable=True)

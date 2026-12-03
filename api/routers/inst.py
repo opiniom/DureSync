@@ -21,6 +21,8 @@ from config import settings
 from inst_db import get_inst_db
 from inst_models import InstOrg, InstUser
 from services.inst_auth import (check_pw, check_state_token, create_inst_token, create_state_token, get_inst_user, hash_pw, is_inst_admin, new_org_code, new_password, new_teacher_status, require_inst_admin, require_teacher)
+from services import inst_gate as gate
+from services.inst_gate import require_inst_gate
 from services.rate_limit import limiter
 
 logger = logging.getLogger("inst")
@@ -260,8 +262,63 @@ class TeacherStatus(BaseModel):
     status: str = Field(..., pattern="^(approved|rejected|pending)$")
 
 
+class CodeIn(BaseModel):
+    code: str = Field(..., max_length=20)
+
+
+class CodeChangeIn(BaseModel):
+    current: str = Field(..., max_length=20)
+    new: str = Field(..., max_length=20)
+
+
+def _gate_token(admin: InstUser, ver: int) -> dict:
+    return {"token": gate.issue_token(admin, ver), "expires_in": int(gate.GATE_TTL.total_seconds())}
+
+
+@router.get("/admin/gate/status")
+async def gate_status(request: Request, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+    h, ver = await gate.code_state(db)
+    return {"code_set": bool(h), "verified": bool(h) and gate.token_ok(request.headers.get(gate.GATE_HEADER), admin, ver),
+            "locked_seconds": gate.lock_left(gate.lock_key(admin.id)), "ttl_hours": int(gate.GATE_TTL.total_seconds() // 3600)}
+
+
+@router.post("/admin/gate/setup")
+async def gate_setup(body: CodeIn, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+    """처음 한 번: 기관용 최초 관리자가 6자리 코드를 정한다"""
+    h, _ = await gate.code_state(db)
+    if h:
+        raise HTTPException(409, "이미 코드가 설정돼 있어요. 바꾸려면 현재 코드가 필요해요.")
+    ver = await gate.set_code(db, gate.validate_code(body.code), admin.id)
+    await db.commit()
+    logger.info("inst admin %s set admin code", admin.id)
+    return _gate_token(admin, ver)
+
+
+@router.post("/admin/gate/verify")
+async def gate_verify(body: CodeIn, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+    h, ver = await gate.code_state(db)
+    if not h:
+        raise HTTPException(409, "관리자 코드가 아직 설정되지 않았어요.")
+    gate.check_code(h, body.code, gate.lock_key(admin.id))
+    return _gate_token(admin, ver)
+
+
+@router.post("/admin/gate/change")
+async def gate_change(body: CodeChangeIn, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_gate)):
+    """코드 변경 (현재 코드를 다시 입력해야 함). 이전에 받은 확인 토큰은 모두 무효가 된다."""
+    h, _ = await gate.code_state(db)
+    gate.check_code(h, body.current, gate.lock_key(admin.id))
+    new = gate.validate_code(body.new)
+    if new == body.current.strip():
+        raise HTTPException(400, "지금 코드와 같아요. 다른 코드를 정해 주세요.")
+    ver = await gate.set_code(db, new, admin.id)
+    await db.commit()
+    logger.info("inst admin %s changed admin code", admin.id)
+    return _gate_token(admin, ver)
+
+
 @router.get("/admin/teachers")
-async def admin_teachers(db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+async def admin_teachers(db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_gate)):
     """선생님 목록 (승인 대기가 먼저): 이름 · 이메일 · 기관 · 학생 수 · 상태"""
     teachers = (await db.execute(select(InstUser).where(InstUser.role == "teacher"))).scalars().all()
     orgs = {o.id: o for o in (await db.execute(select(InstOrg))).scalars().all()}
@@ -275,7 +332,7 @@ async def admin_teachers(db: AsyncSession = Depends(get_inst_db), admin: InstUse
 
 
 @router.post("/admin/teachers/{tid}/status")
-async def admin_set_teacher_status(tid: int, body: TeacherStatus, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_admin)):
+async def admin_set_teacher_status(tid: int, body: TeacherStatus, db: AsyncSession = Depends(get_inst_db), admin: InstUser = Depends(require_inst_gate)):
     t = (await db.execute(select(InstUser).where(InstUser.id == tid, InstUser.role == "teacher"))).scalar_one_or_none()
     if not t:
         raise HTTPException(404, "선생님을 찾을 수 없어요.")
