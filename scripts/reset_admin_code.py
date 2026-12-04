@@ -23,7 +23,7 @@ async def main_inst():
     async with inst_session_maker() as db:
         await inst_gate.clear_code(db)
         await db.commit()
-    print("기관용 관리자 코드를 지웠어요. 기관용 최초 관리자가 /institution/app 의 '관리' 에서 새 코드를 설정하세요.")
+    print("기관용 관리자 코드를 지웠어요. 기관용 최초 관리자가 관리자 페이지(/institution/admin)에서 새 코드를 설정하세요.")
 
 
 async def main():

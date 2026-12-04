@@ -2,7 +2,7 @@
    기관용 소개와 같은 색·부품을 쓰는 '기본 틀'. 로그인 화면은 앱 로그인 카드(auth.css)를 그대로 쓰고, 여기에는 기관용 표시와 첫 화면 틀만 더한다. */
 
 /* 주소가 /institution/login · /institution/app 이면 첫 그림부터 그 화면을 보여 준다 (소개·홈이 잠깐 보였다 바뀌지 않게) */
-html[data-route="instlogin"] .view[data-view="instlogin"], html[data-route="instapp"] .view[data-view="instapp"]{display:flex; flex-direction:column; flex:1 1 auto;}
+html[data-route="instlogin"] .view[data-view="instlogin"], html[data-route="instapp"] .view[data-view="instapp"], html[data-route="instadmin"] .view[data-view="instadmin"]{display:flex; flex-direction:column; flex:1 1 auto;}
 
 .in-auth-chip{margin-top:-6px; background:color-mix(in srgb, #3B82F6 16%, var(--surface)); color:var(--accent-ink); font-weight:800;}
 .in-auth-note{font-size:12px; color:var(--text-muted); line-height:1.6; padding:8px 12px; border:1px dashed var(--border-strong); border-radius:var(--radius-m);}
@@ -120,5 +120,24 @@ html[data-route="instlogin"] .view[data-view="instlogin"], html[data-route="inst
 .ia-codeset-row input{flex:1 1 130px; min-width:0; box-sizing:border-box; padding:8px 12px; border:1px solid var(--border-strong); border-radius:var(--radius-m); background:var(--bg-elevated); color:var(--text); font:inherit; font-size:16px;}
 .ia-codeset-row input:focus{outline:2px solid var(--accent); outline-offset:1px;}
 @media (max-width: 760px){ .ia-gate .sa-gate-card{padding:22px 6px;} .ia-codeset-row input{flex-basis:100%;} .ia-codeset-row .btn{width:100%;} }
-#iaAdmin{display:flex; flex-direction:column; gap:14px;}
 .ia-codeset-row .btn{justify-content:center;}
+
+/* ---- 관리자 페이지 (/institution/admin) (js/pages/institution-admin.js) ---- */
+.iad-head{border-bottom:2px solid color-mix(in srgb, #6366F1 55%, var(--border));}
+.iad-chip{background:#4F46E5; color:#fff; font-weight:800; white-space:nowrap;}
+#iaAdminBtn[hidden]{display:none;}
+.iad-tools{display:flex; gap:8px;} .iad-tools .btn{border:1px solid var(--border);}
+.iad-stats{grid-template-columns:repeat(4, minmax(0, 1fr)); margin-top:18px;} .iad-stats b{color:var(--text);}
+.iad-stats div.warn{border-color:color-mix(in srgb, #F59E0B 60%, var(--border)); background:color-mix(in srgb, #F59E0B 10%, var(--surface));} .iad-stats div.warn b{color:#D97706;}
+.iad-badge{margin-left:auto; min-width:20px; height:20px; padding:0 6px; box-sizing:border-box; border-radius:99px; background:#EF4444; color:#fff; font-style:normal; font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; justify-content:center;} .iad-badge[hidden]{display:none;}
+.iad-req{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:14px 16px; border:1px solid color-mix(in srgb, #F59E0B 45%, var(--border)); border-radius:var(--radius-m); background:var(--surface);}
+.iad-who{display:flex; flex-direction:column; gap:2px; min-width:0;} .iad-who b{font-size:15px;} .iad-who span{font-size:13px; color:var(--text-muted); overflow-wrap:anywhere;} .iad-who small{font-size:11.5px; color:var(--text-faint);}
+.iad-req-a{display:flex; gap:8px;} .iad-req-a .btn{justify-content:center; min-width:76px;} .iad-req-a .btn.ghost{border:1px solid var(--border);}
+.iad-empty{display:flex; flex-direction:column; gap:6px; padding:30px 18px; text-align:center; border:1px dashed var(--border-strong); border-radius:var(--radius-m);}
+@media (max-width: 760px){
+  .iad-stats{grid-template-columns:repeat(2, minmax(0, 1fr));}
+  .iad-head .ia-brand b, .ia-head.has-admin .ia-brand b{display:none;} .iad-head .ia-btn, .ia-head.has-admin .ia-btn{padding:0 9px; font-size:12px;}
+  .ia-head .chip{white-space:nowrap;}
+  .iad-req-a{width:100%;} .iad-req-a .btn{flex:1 1 0;}
+  .ia-stu .ia-tr .iad-n::before{content:'학생 '; color:var(--text-muted);} .ia-stu .ia-th .iad-n::before{content:none;}
+}

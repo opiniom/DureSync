@@ -62,6 +62,7 @@
     "js/pages/hub.js",
     "js/pages/institution.js",
     "js/pages/institution-app.js",
+    "js/pages/institution-admin.js",
     "js/pages/events.js",
     "js/pages/workspace.js",
     "js/pages/workspace-presence.js",

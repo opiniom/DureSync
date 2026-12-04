@@ -2,6 +2,7 @@
    기관용 계정은 비즈니스 계정과 완전히 따로다 (서버: routers/inst.py · 별도 DB 파일 · 별도 토큰 종류 / 화면: 로그인 정보도 따로 저장한다).
      · 선생님(교수 · 교사 · 기관 담당자): 구글 로그인 → 처음이면 기관을 만들고(기관 코드 발급) 학생을 등록한다
      · 학생: 기관 코드 + 아이디 + 비밀번호로 로그인 (선생님이 등록, 첫 로그인에서 비밀번호를 바꾼다)
+     · 기관용 최초 관리자: 선생님 화면과 별개인 관리자 페이지(/institution/admin, js/pages/institution-admin.js)
    ★ 지금은 '기본 틀'이다: 로그인 · 기관 만들기 · 학생 등록 · 비밀번호 바꾸기만 실제로 동작하고, 나머지 메뉴는 소개 페이지(js/pages/institution.js)에
      적어 둔 구상대로 화면의 구성(표의 칸)만 잡아 두었다. 선생님 화면과 학생 화면은 메뉴가 다르다 (소개 페이지의 '역할별' 카드와 같은 구성). */
 
@@ -11,7 +12,7 @@ try { instToken = localStorage.getItem(INST_TK) || null; } catch(e){}
 /* 구글 로그인을 다녀오면 주소에 itoken(성공) 또는 inst_error(실패)가 붙어 온다 — 한 번 읽고 주소에서 지운다 */
 (function(){ try {
   var q = new URLSearchParams(location.search);
-  if(q.has('itoken')){ instToken = q.get('itoken'); try { localStorage.setItem(INST_TK, instToken); } catch(e){} history.replaceState({}, '', location.pathname); }
+  if(q.has('itoken')){ instToken = q.get('itoken'); try { localStorage.setItem(INST_TK, instToken); sessionStorage.removeItem('sync_inst_view'); } catch(e){} history.replaceState({}, '', location.pathname); }
   if(q.has('inst_error')){ INST_ERR = q.get('inst_error') || 'failed'; history.replaceState({}, '', location.pathname); }
 } catch(e){} })();
 var INST_ERRORS = { cancelled: '로그인을 취소했어요.', google_keys_missing: '구글 로그인 설정이 아직 없어요.', state: '로그인 확인이 만료됐어요. 다시 시도해 주세요.', inactive: '사용할 수 없는 계정이에요.', no_email: '구글 계정에서 이메일을 받지 못했어요.' };
@@ -19,6 +20,10 @@ if(INST_ERR) setTimeout(function(){ if(typeof pushToast === 'function') pushToas
 
 var IA = { tab: 'teams' };
 var IA_GATE = '';          // 관리자 코드 확인 토큰: 메모리에만 둔다 (새로고침하면 코드를 다시 묻는다)
+/* 관리자는 로그인하면 관리자 페이지로 간다. 관리자가 '선생님 화면'을 고르면 이 탭에서는 선생님 화면을 유지한다 */
+var IA_VIEW = 'sync_inst_view';
+function instAsTeacher(){ try { return sessionStorage.getItem(IA_VIEW) === 'teacher'; } catch(e){ return !!IA.asTeacher; } }
+function instSetAsTeacher(on){ IA.asTeacher = !!on; try { if(on) sessionStorage.setItem(IA_VIEW, 'teacher'); else sessionStorage.removeItem(IA_VIEW); } catch(e){} }
 function instRole(){ return instUser && instUser.role === 'student' ? 'student' : 'teacher'; }
 
 /* ---------- 서버 호출 · 로그인 정보 ---------- */
@@ -31,12 +36,12 @@ async function instFetch(path, opts){
   if(r.status === 401 && instToken){ instClear(); goView('instlogin'); }          // 로그인이 만료됐다
   if(!r.ok){
     var msg = (j && typeof j.detail === 'string') ? j.detail : (r.status === 422 ? '입력한 내용을 확인해 주세요.' : r.status === 429 ? '너무 자주 했어요. 잠시 뒤에 다시 해 주세요.' : '요청에 실패했어요 (' + r.status + ')');
-    if(r.status === 403 && /^관리자 코드/.test(msg) && path.indexOf('/admin/gate') !== 0){ IA_GATE = ''; instaLoadAdmin(); }          // 확인 시간이 지났거나 코드가 바뀜 → 다시 코드 입력
+    if(r.status === 403 && /^관리자 코드/.test(msg) && path.indexOf('/admin/gate') !== 0){ IA_GATE = ''; iadLoad(); }          // 확인 시간이 지났거나 코드가 바뀜 → 다시 코드 입력
     var err = new Error(msg); err.status = r.status; throw err;
   }
   return j;
 }
-function instClear(){ instToken = null; instUser = null; IA_GATE = ''; try { localStorage.removeItem(INST_TK); } catch(e){} }
+function instClear(){ instToken = null; instUser = null; IA_GATE = ''; instSetAsTeacher(false); if(typeof iadReset === 'function') iadReset(); try { localStorage.removeItem(INST_TK); } catch(e){} }
 function instSetSession(d){
   instToken = d.access_token; instUser = d.user;
   try { localStorage.setItem(INST_TK, instToken); } catch(e){}
@@ -79,11 +84,6 @@ var IA_MENU = {
   teacher: [{ g: '팀별', ks: ['teams', 'accts', 'sheet'] }, { g: '워크스페이스 · 소통', ks: ['files', 'chat'] }, { g: '프로젝트', ks: ['settings'] }],
   student: [{ g: '워크스페이스 · 소통', ks: ['files', 'chat'] }, { g: '사람', ks: ['profile', 'community'] }]
 };
-/* 기관용 최초 관리자(서버 설정의 이메일)는 '관리' 메뉴가 더 있다 */
-function iaGroups(){
-  var g = IA_MENU[instRole()];
-  return (instUser && instUser.is_admin) ? [{ g: '관리', ks: ['admin'] }].concat(g) : g;
-}
 var IA_HELLO = { teacher: '수업 속 팀 프로젝트를 한눈에 살피고, 공정하게 이끌어요.', student: '내 파일에 집중하고, 팀과 소통해요.' };
 /* 표 모양 틀: cols = 칸 이름, w = 칸 너비(grid), n = 빈 줄 수 */
 function iaTable(cols, w, n){
@@ -114,8 +114,6 @@ var IA_TABS = {
       return '<div class="ia-kv">' + kv('이름', u.name) + kv('기관', org.name) + kv('아이디', u.login_id) + '</div><h4 class="ia-sub">참여 중인 프로젝트</h4>' + iaTable(['프로젝트', '수업 · 모임', '역할'], '1.6fr 1.2fr .8fr', 3); } },
   community: { ic: 'trophy', c: '#EF4444', t: '커뮤니티', d: '글쓴이의 이름 옆에 학교 마크가 함께 보여요.',
     body: function(){ return iaChips(['전체', '질문', '스터디', '팀원 구해요']) + iaTable(['학교', '글', '태그'], '1.3fr 2fr .9fr', 3); } },
-  admin: { ic: 'users', c: '#6366F1', t: '선생님 · 기관 관리', d: '새로 가입한 선생님을 승인하고, 기관과 학생 수를 한눈에 봐요. 승인된 선생님만 기관을 만들고 학생을 등록할 수 있어요.', real: true,
-    body: function(){ return '<div id="iaAdmin"><p class="ia-hint">불러오는 중…</p></div>'; } },
   settings: { ic: 'spark', c: '#14B8A6', t: '프로젝트 설정', d: '기관용 프로젝트를 만드는 팀장은 수업에 맞게 원하는 대로 편하게 커스텀할 수 있어요.',
     body: function(){ return iaTable(['설정 항목', '현재 값'], '1.6fr 1.4fr', 3); } }
 };
@@ -128,33 +126,39 @@ async function instaEnter(){
     m.innerHTML = '<div class="ia-wrap"><p class="ia-hint">불러오는 중…</p></div>';
     try { instUser = await instFetch('/me'); } catch(e){ if(instToken) m.innerHTML = '<div class="ia-wrap"><p class="ia-hint">' + instaEsc(e.message) + '</p></div>'; return; }
   }
+  var v = document.getElementById('instapp');
+  if(instUser.is_admin && !instAsTeacher() && v && v.classList.contains('active')){ instGoReplace('instadmin'); return; }          // 최초 관리자는 관리자 페이지로
   instaBuild();
 }
+/* 화면을 바꾸되 방문 기록은 늘리지 않는다 (뒤로 가기가 되돌려 보내기에 갇히지 않게) */
+function instGoReplace(view){ var o = ROUTER.replace; ROUTER.replace = true; try { goView(view); } finally { ROUTER.replace = o; } }
+function instOpenTeacher(){ instSetAsTeacher(true); goView('instapp'); }
+function instOpenAdmin(){ instSetAsTeacher(false); goView('instadmin'); }
 function instaHead(){
   var u = instUser || {};
   var el = document.getElementById('iaUser'); if(el) el.textContent = u.name || '';
-  var c = document.getElementById('iaChip'); if(c) c.textContent = u.role === 'student' ? '기관용 · 학생' : (u.is_admin ? '기관용 · 관리자' : '기관용 · 선생님');
+  var c = document.getElementById('iaChip'); if(c) c.textContent = u.role === 'student' ? '기관용 · 학생' : '기관용 · 선생님';
+  var a = document.getElementById('iaAdminBtn'); if(a){ a.hidden = !u.is_admin; a.closest('.ia-head').classList.toggle('has-admin', !!u.is_admin); }
 }
 function instaBuild(){
   var m = document.getElementById('iaMain'); if(!m || !instUser) return;
   instaHead();
   var role = instRole(), banner = '<div class="in-banner" role="status"><span class="chip">개발 중</span><span>기관용은 현재 개발 중이에요. 로그인 · 기관 · 학생 등록만 지금 쓸 수 있고, 나머지는 기본 틀이에요.</span></div>';
   if(role === 'student' && instUser.must_change_password){ m.innerHTML = banner + instaPwCard(); return; }
-  if(role === 'teacher' && !instUser.is_admin && instUser.status === 'pending'){ m.innerHTML = banner + instaWaitCard('관리자 승인을 기다리고 있어요', '선생님 계정은 관리자가 확인한 뒤에 쓸 수 있어요. 승인되면 기관을 만들고 학생을 등록할 수 있어요.', true); return; }
+  if(role === 'teacher' && !instUser.is_admin && instUser.status === 'pending'){ m.innerHTML = banner + instaWaitCard('관리자 승인을 기다리고 있어요', '관리자에게 승인 요청을 보냈어요. 선생님 계정은 관리자가 확인한 뒤에 쓸 수 있고, 승인되면 기관을 만들고 학생을 등록할 수 있어요.', true); return; }
   if(role === 'teacher' && !instUser.is_admin && instUser.status === 'rejected'){ m.innerHTML = banner + instaWaitCard('사용할 수 없는 계정이에요', '이 계정은 기관용 선생님으로 승인되지 않았어요. 관리자에게 문의해 주세요.', false); return; }
   if(role === 'teacher' && !instUser.is_admin && !instUser.org){ m.innerHTML = banner + instaOrgCard(); return; }
   var org = instUser.org;
   m.innerHTML = banner +
     '<div class="ia-wrap">' +
-      '<div class="ia-hello"><div><span class="view-eyebrow">Institution</span><h2>' + instaEsc(instUser.name) + '님, 환영해요</h2><p class="sub">' + (org ? instaEsc(org.name) + ' · ' : '') + (role === 'teacher' ? (instUser.is_admin ? '기관용 관리자 · ' : '') + '교수 · 교사 · 기관 담당자' : '학생') + '</p><p class="sub">' + IA_HELLO[role] + '</p></div>' +
+      '<div class="ia-hello"><div><span class="view-eyebrow">Institution</span><h2>' + instaEsc(instUser.name) + '님, 환영해요</h2><p class="sub">' + (org ? instaEsc(org.name) + ' · ' : '') + (role === 'teacher' ? '교수 · 교사 · 기관 담당자' : '학생') + '</p><p class="sub">' + IA_HELLO[role] + '</p></div>' +
       (role === 'teacher' && org ? '<div class="ia-code"><small>기관 코드 (학생이 로그인할 때 써요)</small><div><b id="iaCode">' + instaEsc(org.code) + '</b><button type="button" class="btn ghost ia-btn" onclick="instaCopy(\'' + instaEsc(org.code) + '\', this)">복사</button></div></div>' : '') + '</div>' +
       '<div class="ia-body"><nav class="ia-nav" id="iaNav" aria-label="기관용 메뉴"></nav><section class="ia-panel card" id="iaPanel" aria-live="polite"></section></div>' +
     '</div>';
-  var groups = iaGroups(), first = groups[0].ks[0];
+  var groups = IA_MENU[role], first = groups[0].ks[0];
   document.getElementById('iaNav').innerHTML = groups.map(function(g){
     return '<div class="ia-g"><span class="ia-gh">' + g.g + '</span>' + g.ks.map(function(k){ var t = IA_TABS[k]; return '<button type="button" data-k="' + k + '" onclick="instaTab(\'' + k + '\')">' + hbIco(t.ic, t.c) + '<span>' + iaLabel(k, role) + '</span></button>'; }).join('') + '</div>';
   }).join('');
-  if(instUser.is_admin && !IA.seen){ IA.tab = 'admin'; IA.seen = true; }          // 관리자는 처음 들어오면 관리 화면부터
   var has = groups.some(function(g){ return g.ks.indexOf(IA.tab) >= 0; });
   instaTab(has ? IA.tab : first);
 }
@@ -171,7 +175,6 @@ function instaTab(k){
     '<div class="ia-frame">' + t.body(role) + '</div>' +
     (t.real ? '' : '<p class="ia-note">이 화면은 기본 틀이에요. 소개 페이지에서 안내한 기능이 하나씩 채워질 예정이에요.</p>');
   if(k === 'accts') instaLoadStudents();
-  if(k === 'admin') instaLoadAdmin();
 }
 
 /* ---------- 학생: 첫 로그인 비밀번호 바꾸기 ---------- */
@@ -212,80 +215,6 @@ function instaWaitCard(title, text, canRefresh){
 async function instaRecheck(btn){
   btn.disabled = true;
   try { instUser = await instFetch('/me'); instaBuild(); if(instUser.status === 'pending') pushToast('ℹ️', '아직 승인 대기 중이에요', '승인되면 이 화면에서 다시 확인할 수 있어요.'); } catch(e){ btn.disabled = false; }
-}
-/* ---------- 관리자 코드(6자리): 관리 화면은 로그인 + 코드. 입력칸은 비즈니스 관리자 화면(sysadmin.js)의 것을 같이 쓴다 ---------- */
-function instaGate(box, st){
-  var card = saH('div', { class:'sa-gate-card' }), err = saH('div', { class:'sa-gate-err', role:'alert' });
-  box.innerHTML = ''; box.appendChild(saH('div', { class:'ia-gate' }, [card]));
-  card.appendChild(saH('div', { class:'sa-gate-ic', html:saSvg('<path d="M12 3 4.5 6v5.5c0 4.4 3.1 8.2 7.5 9.5 4.4-1.3 7.5-5.1 7.5-9.5V6Z"/><path d="M9.5 11.5V10a2.5 2.5 0 0 1 5 0v1.5M9 11.5h6v4H9Z"/>', 30) }));
-  var done = function(r){ IA_GATE = r.token; instaLoadAdmin(); };
-  var send = function(path, code){ return instFetch(path, { method:'POST', body:JSON.stringify({ code:code }) }); };
-  if(!st.code_set){
-    var step = 1, first = '', sub = saH('div', { class:'sa-gate-step', text:'새 코드 입력' });
-    card.appendChild(saH('h3', { text:'관리자 코드를 정해 주세요' }));
-    card.appendChild(saH('p', { class:'sa-gate-msg', text:'처음 한 번만 정하면 돼요. 숫자 6자리 — 이 코드를 입력해야 관리 화면이 열려요. (같은 숫자 반복·연속 숫자는 쓸 수 없어요)' }));
-    card.appendChild(sub);
-    var bx = saCodeBox(function(v){
-      if(step === 1){ first = v; step = 2; err.textContent = ''; sub.textContent = '한 번 더 입력해 확인'; bx.clear(); bx.focus(); return; }
-      var again = function(msg){ err.textContent = msg; step = 1; first = ''; sub.textContent = '새 코드 입력'; bx.disable(false); bx.shake(); bx.clear(); bx.focus(); };
-      if(v !== first){ again('두 번 입력한 코드가 달라요. 처음부터 다시 입력해 주세요.'); return; }
-      bx.disable(true);
-      send('/admin/gate/setup', v).then(function(r){ pushToast('🛡️', '관리자 코드를 설정했어요', '잊지 않게 안전한 곳에 적어 두세요.'); done(r); }).catch(function(e){ again(e.message); });
-    });
-    card.appendChild(bx.el); card.appendChild(err); bx.focus(); return;
-  }
-  card.appendChild(saH('h3', { text:'관리자 확인' }));
-  card.appendChild(saH('p', { class:'sa-gate-msg', text:'관리자 코드 6자리를 입력해 주세요.' }));
-  var bx2 = saCodeBox(function(v){
-    bx2.disable(true); err.textContent = '';
-    send('/admin/gate/verify', v).then(done).catch(function(e){
-      err.textContent = e.message || '확인하지 못했어요.'; bx2.shake(); bx2.clear();
-      if(e.status === 429) saCountdown(err, bx2, e.message); else { bx2.disable(false); bx2.focus(); }
-    });
-  });
-  card.appendChild(bx2.el); card.appendChild(err);
-  if(st.locked_seconds > 0){ bx2.disable(true); saCountdown(err, bx2, null, st.locked_seconds); } else bx2.focus();
-}
-function instaCodePanel(){
-  var mk = function(ph){ var i = saH('input', { type:'password', inputmode:'numeric', maxlength:'6', placeholder:ph, 'aria-label':ph, autocomplete:'off' }); i.oninput = function(){ i.value = i.value.replace(/\D/g, '').slice(0, 6); }; return i; };
-  var cur = mk('현재 코드 6자리'), nw = mk('새 코드 6자리'), nw2 = mk('새 코드 한 번 더');
-  var go = saH('button', { class:'btn primary ia-btn', type:'submit', text:'코드 변경' });
-  var form = saH('form', { class:'ia-codeset-row' }, [cur, nw, nw2, go]);
-  form.onsubmit = function(ev){
-    ev.preventDefault();
-    if(cur.value.length !== 6 || nw.value.length !== 6){ pushToast('⚠️', '6자리 숫자를 입력해 주세요', ''); return; }
-    if(nw.value !== nw2.value){ pushToast('⚠️', '새 코드가 서로 달라요', '두 칸에 같은 코드를 입력해 주세요.'); return; }
-    go.disabled = true;
-    instFetch('/admin/gate/change', { method:'POST', body:JSON.stringify({ current:cur.value, new:nw.value }) })
-      .then(function(r){ IA_GATE = r.token; cur.value = nw.value = nw2.value = ''; pushToast('🛡️', '관리자 코드를 바꿨어요', '다른 접속은 모두 해제됐어요.'); })
-      .catch(function(e){ pushToast('⚠️', '바꾸지 못했어요', e.message); }).then(function(){ go.disabled = false; });
-  };
-  var lock = saH('button', { class:'btn ghost ia-btn', type:'button', text:'🔒 관리 화면 잠그기', onclick:function(){ IA_GATE = ''; instaLoadAdmin(); } });
-  return saH('div', { class:'ia-codeset' }, [saH('div', { class:'ia-codeset-h' }, [saH('b', { text:'관리자 코드' }), lock]), saH('p', { class:'ia-hint', text:'관리 화면을 열 때 입력하는 6자리 코드예요. 잊어버렸다면 서버에서 코드를 지우고 다시 정할 수 있어요.' }), form]);
-}
-var IA_ADM = [];
-async function instaLoadAdmin(){
-  var box = document.getElementById('iaAdmin'); if(!box) return;
-  try {
-    var st = await instFetch('/admin/gate/status');
-    if(!st.verified){ IA_GATE = ''; if(document.body.contains(box)) instaGate(box, st); return; }
-    IA_ADM = (await instFetch('/admin/teachers')).teachers;
-  } catch(e){ box.innerHTML = '<p class="ia-hint">' + instaEsc(e.message) + '</p>'; return; }
-  var pend = IA_ADM.filter(function(t){ return t.status === 'pending'; }).length;
-  var label = { pending: '승인 대기', approved: '승인됨', rejected: '거절됨' };
-  box.innerHTML = '<p class="ia-hint">' + (pend ? '<b>승인 대기 ' + pend + '명</b>이 있어요.' : '승인 대기 중인 선생님이 없어요.') + ' 선생님 ' + IA_ADM.length + '명</p>' +
-    '<div class="ia-tb ia-stu" style="--cols:1.3fr 1.5fr 1.3fr .6fr .9fr 1.2fr"><div class="ia-tr ia-th"><span>이름</span><span>이메일</span><span>기관 (코드)</span><span>학생</span><span>상태</span><span></span></div>' +
-    IA_ADM.map(function(t){
-      var ac = t.is_admin ? '<em class="ia-st">관리자</em>' : (t.status !== 'approved' ? '<button type="button" class="btn ghost ia-btn" onclick="instaSetStatus(' + t.id + ',\'approved\')">승인</button>' : '') + (t.status !== 'rejected' ? '<button type="button" class="btn ghost ia-btn" onclick="instaSetStatus(' + t.id + ',\'rejected\')">' + (t.status === 'approved' ? '사용 중지' : '거절') + '</button>' : '');
-      return '<div class="ia-tr"><span>' + instaEsc(t.name) + '</span><span>' + instaEsc(t.email || '') + '</span><span>' + (t.org ? instaEsc(t.org.name) + ' (' + instaEsc(t.org.code) + ')' : '—') + '</span><span>' + t.students + '</span><span><em class="ia-st ' + (t.status === 'approved' ? '' : 'w') + '">' + label[t.status] + '</em></span><span class="ia-ac">' + ac + '</span></div>';
-    }).join('') + '</div>';
-  box.appendChild(instaCodePanel());
-}
-async function instaSetStatus(id, st){
-  var t = IA_ADM.filter(function(x){ return x.id === id; })[0]; if(!t) return;
-  if(st === 'rejected' && !confirm(t.name + '(' + t.email + ') 선생님을 ' + (t.status === 'approved' ? '사용 중지' : '거절') + '할까요? 이 선생님은 기관을 만들거나 학생을 등록할 수 없게 돼요.')) return;
-  try { await instFetch('/admin/teachers/' + id + '/status', { method: 'POST', body: JSON.stringify({ status: st }) }); await instaLoadAdmin(); pushToast('✅', st === 'approved' ? '승인했어요' : '반영했어요', t.name); }
-  catch(e){ pushToast('⚠️', '바꾸지 못했어요', e.message); }
 }
 function instaCopy(text, btn){
   var done = function(){ if(btn){ var o = btn.textContent; btn.textContent = '복사했어요'; setTimeout(function(){ btn.textContent = o; }, 1400); } };

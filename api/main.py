@@ -375,6 +375,7 @@ async def runner_install_ps1(request: Request):
 @app.get("/institution", tags=["UI"], include_in_schema=False)       # 기관용 소개 (준비 중)
 @app.get("/institution/login", tags=["UI"], include_in_schema=False)       # 기관용 로그인
 @app.get("/institution/app", tags=["UI"], include_in_schema=False)         # 기관용 첫 화면 (기본 틀)
+@app.get("/institution/admin", tags=["UI"], include_in_schema=False)       # 기관용 관리자 페이지 (권한은 /api/inst/admin 이 확인)
 @app.get("/app/{page:path}", tags=["UI"], include_in_schema=False)
 async def serve_ui(request: Request, page: str = ""):
     if "." in page.rsplit("/", 1)[-1]:      # /app/없는파일.js 같은 요청은 화면이 아니라 404
